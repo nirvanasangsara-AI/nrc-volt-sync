@@ -186,10 +186,30 @@ def test_install_and_uninstall_service(tmp_path, monkeypatch, capsys) -> None:
     plist = plistlib.loads(plist_path.read_bytes())
     assert plist["StartInterval"] == 900
     assert "--after-days" in plist["ProgramArguments"]
+    assert plist["EnvironmentVariables"]["NRC_VOLT_SYNC_SECRET_BACKEND"] == "file"
+    assert plist["EnvironmentVariables"]["PYTHONUNBUFFERED"] == "1"
     assert all(command[0][0] == "/bin/launchctl" for command in commands)
     assert cli._uninstall_service(argparse.Namespace()) == 0
     assert not plist_path.exists()
     assert "kept" in capsys.readouterr().out
+
+
+def test_install_service_omits_unset_secret_backend(tmp_path, monkeypatch) -> None:
+    plist_path = tmp_path / "service.plist"
+    monkeypatch.delenv("NRC_VOLT_SYNC_SECRET_BACKEND", raising=False)
+    monkeypatch.setattr(cli, "PLIST_PATH", plist_path)
+    monkeypatch.setattr(cli, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(cli, "ensure_app_dirs", lambda: None)
+    monkeypatch.setattr(
+        cli.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(returncode=0),
+    )
+    assert cli._install_service(
+        argparse.Namespace(interval_minutes=15, lookback_days=14, limit=10)
+    ) == 0
+    environment = plistlib.loads(plist_path.read_bytes())["EnvironmentVariables"]
+    assert environment == {"PYTHONUNBUFFERED": "1"}
 
 
 def test_install_service_rejects_nonpositive_values() -> None:

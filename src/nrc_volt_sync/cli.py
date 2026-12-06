@@ -323,6 +323,14 @@ def _doctor(_args: argparse.Namespace) -> int:
     return 0 if all(checks[key] is True for key in required) else 1
 
 
+def _service_environment() -> dict[str, str]:
+    environment = {"PYTHONUNBUFFERED": "1"}
+    backend = os.environ.get("NRC_VOLT_SYNC_SECRET_BACKEND", "").strip().lower()
+    if backend in {"file", "keychain"}:
+        environment["NRC_VOLT_SYNC_SECRET_BACKEND"] = backend
+    return environment
+
+
 def _install_service(args: argparse.Namespace) -> int:
     ensure_app_dirs()
     if args.interval_minutes < 1 or args.lookback_days < 1 or args.limit < 1:
@@ -345,7 +353,7 @@ def _install_service(args: argparse.Namespace) -> int:
         "ProcessType": "Background",
         "StandardOutPath": str(LOG_DIR / "launchd.out.log"),
         "StandardErrorPath": str(LOG_DIR / "launchd.err.log"),
-        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
+        "EnvironmentVariables": _service_environment(),
     }
     temporary = PLIST_PATH.with_suffix(".plist.tmp")
     temporary.write_bytes(plistlib.dumps(plist, sort_keys=True))

@@ -11,9 +11,18 @@ _QUERY = re.compile(
     r"(?i)(access_token|refresh_token|client_secret|code_verifier|password|oauth_token|id_token)="
     r"([^&\s]+)"
 )
+_FIELD_NAMES = (
+    "access_token|refresh_token|client_secret|code_verifier|password|oauth_token|id_token|di_token"
+)
 _FIELD = re.compile(
-    r"(?i)\b(access_token|refresh_token|client_secret|code_verifier|password|oauth_token|"
-    r"id_token|di_token)(\s*[:=]\s*)([\"']?)[^\s\"'&,}]+"
+    rf"""(?ix)
+    (?P<quote>["'])?
+    \b(?P<name>{_FIELD_NAMES})
+    (?P=quote)?
+    (?P<sep>\s*[:=]\s*)
+    (?P<vq>["']?)
+    (?P<value>[^"'\\\s,}}&]+)
+    """
 )
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
@@ -29,10 +38,16 @@ QUIET_LOGGERS = (
 )
 
 
+def _redact_field(match: re.Match[str]) -> str:
+    quote = match.group("quote") or ""
+    value_quote = match.group("vq") or ""
+    return f"{quote}{match.group('name')}{quote}{match.group('sep')}{value_quote}<redacted>"
+
+
 def redact_text(value: str) -> str:
     text = _BEARER.sub("Bearer <redacted>", value)
     text = _QUERY.sub(r"\1=<redacted>", text)
-    text = _FIELD.sub(r"\1\2\3<redacted>", text)
+    text = _FIELD.sub(_redact_field, text)
     text = _JWT.sub("<redacted>", text)
     return _EMAIL.sub("<redacted-email>", text)
 

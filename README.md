@@ -123,7 +123,7 @@ uv run nrc-volt-sync uninstall-service
 Version 0.4.0 keeps Strava credentials out of `config.json`:
 
 - The Strava client secret, access token, and refresh token are stored in the macOS Keychain under the service `io.github.nrcvoltsync`. The first command that loads configuration moves older plaintext values into that store. `nrc-volt-sync disconnect-strava` removes them. Deleting the Application Support folder does not delete Keychain items.
-- On a machine without Keychain, or when `NRC_VOLT_SYNC_SECRET_BACKEND=file` is set, the same fields are written to `secrets.json` with mode `0600`. Plaintext copies are removed only after the new store accepts them.
+- On a machine without Keychain, or when `NRC_VOLT_SYNC_SECRET_BACKEND=file` is set, the same fields are written to `secrets.json` with mode `0600`. Plaintext copies are removed only after the new store accepts them. Run `install-service` in that same environment so the LaunchAgent keeps `NRC_VOLT_SYNC_SECRET_BACKEND=file`.
 - The Garmin password is not stored. Garmin session files remain in the Application Support `garmin` directory because that client reads a filesystem token store. The directory is mode `0700` and the files are mode `0600`.
 - Sync logs and saved error text are filtered for bearer tokens, token fields, JWTs, and email addresses. HTTP client and Garmin library logs stay at warning level.
 - The Strava callback listens only on `127.0.0.1:8765` and accepts only `/callback`, and it checks the OAuth `state` value.
