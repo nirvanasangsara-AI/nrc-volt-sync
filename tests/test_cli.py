@@ -245,6 +245,31 @@ def test_log_file_redacts_tokens_and_email(tmp_path, monkeypatch) -> None:
         root.removeHandler(handler)
 
 
+def test_auto_sync_reports_unreadable_strava_credentials(monkeypatch, capsys) -> None:
+    def unavailable() -> dict[str, str]:
+        raise PermissionError("macOS Keychain could not be read")
+
+    monkeypatch.setattr(cli, "load_config", unavailable)
+    monkeypatch.setattr(
+        cli,
+        "load_public_config",
+        lambda: {
+            "healthkit_outbox": "/synthetic/outbox",
+            "strava_client_id": "synthetic-client",
+            "strava_expires_at": 1,
+        },
+    )
+    monkeypatch.setattr(cli, "_single_instance", nullcontext)
+    monkeypatch.setattr(
+        cli,
+        "sync_healthkit_many",
+        lambda **_kwargs: SyncBatchResult([], [], 0),
+    )
+
+    assert cli._sync(_sync_args(source="auto")) == 1
+    assert "Strava credentials could not be read" in capsys.readouterr().err
+
+
 def test_disconnect_strava_removes_credentials(monkeypatch, capsys) -> None:
     called: list[bool] = []
     monkeypatch.setattr(cli, "clear_secrets", lambda: called.append(True))

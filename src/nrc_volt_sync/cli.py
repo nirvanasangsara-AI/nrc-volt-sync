@@ -179,6 +179,7 @@ def _sync(args: argparse.Namespace) -> int:
         after = int((datetime.now(UTC) - timedelta(days=args.after_days)).timestamp())
     source = args.source
     config: dict[str, Any] = {}
+    credential_error: str | None = None
     if source == "healthkit":
         config = load_public_config()
     elif source == "auto":
@@ -186,6 +187,8 @@ def _sync(args: argparse.Namespace) -> int:
             config = load_config()
         except PermissionError:
             config = load_public_config()
+            if config.get("strava_client_id") or config.get("strava_expires_at"):
+                credential_error = "Strava credentials could not be read"
     strava_fields = {
         "strava_client_id",
         "strava_client_secret",
@@ -206,11 +209,19 @@ def _sync(args: argparse.Namespace) -> int:
         sources = [item for item in sources if item == "strava"]
     if args.healthkit_id is not None:
         sources = [item for item in sources if item == "healthkit"]
-    if not sources:
-        raise SystemExit("No requested source is configured. Run a configure command first.")
-
     results: list[SyncResult] = []
     failures: list[SyncFailure] = []
+    if credential_error:
+        failures.append(
+            SyncFailure(
+                source="strava",
+                source_id=None,
+                error_type="PermissionError",
+                message=credential_error,
+            )
+        )
+    if not sources and not failures:
+        raise SystemExit("No requested source is configured. Run a configure command first.")
     scanned = 0
     with _single_instance():
         for selected in sources:

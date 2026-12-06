@@ -25,7 +25,6 @@ def test_config_round_trip_and_permissions(tmp_path, monkeypatch) -> None:
     assert config.APP_DIR.stat().st_mode & 0o777 == 0o700
     assert config.redact_config(config.load_config()) == {
         "athlete": "<stored>",
-        "secret_backend": "<stored>",
         "token": "<stored>",
     }
 
@@ -303,3 +302,41 @@ def test_public_save_keeps_unmigrated_secret_fields(tmp_path, monkeypatch) -> No
 
     assert stored["healthkit_outbox"] == "/synthetic/outbox"
     assert stored["strava_access_token"] == "synthetic-access"
+
+
+def test_empty_file_backend_does_not_replace_keychain_preference(tmp_path, monkeypatch) -> None:
+    _use_temp_paths(monkeypatch, tmp_path)
+    config.ensure_app_dirs()
+    config.CONFIG_PATH.write_text(
+        json.dumps({"secret_backend": "keychain", "strava_client_id": "synthetic-client"}),
+        encoding="utf-8",
+    )
+    config.CONFIG_PATH.chmod(0o600)
+    monkeypatch.setenv("NRC_VOLT_SYNC_SECRET_BACKEND", "file")
+
+    config.load_config()
+    stored = json.loads(config.CONFIG_PATH.read_text(encoding="utf-8"))
+
+    assert stored["secret_backend"] == "keychain"
+
+
+def test_clear_secrets_removes_file_when_keychain_delete_fails(tmp_path, monkeypatch) -> None:
+    _use_temp_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(config.sys, "platform", "darwin")
+
+    class Backend:
+        def delete_password(self, _service: str, _account: str) -> None:
+            raise RuntimeError("denied synthetic-access")
+
+        def get_password(self, _service: str, _account: str) -> str:
+            return "synthetic-access"
+
+    monkeypatch.setattr(config, "_keychain_backend", lambda: Backend())
+    config.ensure_app_dirs()
+    config._write_file_secrets({"strava_access_token": "synthetic-access"})
+
+    with pytest.raises(PermissionError, match="could not delete") as exc:
+        config.clear_secrets()
+
+    assert "synthetic-access" not in str(exc.value)
+    assert not (tmp_path / "NRCVoltSync" / "secrets.json").exists()

@@ -188,37 +188,27 @@ def _migrate_secret_file_to_keychain() -> None:
 
 def load_public_config() -> dict[str, Any]:
     ensure_app_dirs()
-    existed = CONFIG_PATH.exists() and not CONFIG_PATH.is_symlink()
     stored = _read_private_json(CONFIG_PATH)
-    choice = explicit_backend()
-    if existed and choice and stored.get("secret_backend") != choice:
-        stored["secret_backend"] = choice
-        _write_private_json(CONFIG_PATH, stored)
     return {key: value for key, value in stored.items() if key not in SECRET_KEYS}
 
 
 def load_config() -> dict[str, Any]:
     ensure_app_dirs()
-    existed = CONFIG_PATH.exists() and not CONFIG_PATH.is_symlink()
-    secrets_existed = _secrets_path().exists() and not _secrets_path().is_symlink()
     stored = _read_private_json(CONFIG_PATH)
     choice = explicit_backend()
-    backend_changed = bool(existed and choice and stored.get("secret_backend") != choice)
-    remember_backend = bool(choice and (backend_changed or secrets_existed))
     leaked = {key: str(stored.pop(key)) for key in list(stored) if key in SECRET_KEYS}
-    if leaked:
-        remember_backend = True
-    if remember_backend and choice:
-        stored["secret_backend"] = choice
     if secret_backend() == "keychain":
         _migrate_secret_file_to_keychain()
     if leaked:
         # Keep the plaintext copy until the new store accepts the values.
         _store_secret_values(leaked)
         _write_private_json(CONFIG_PATH, stored)
-    elif remember_backend:
+    loaded = _load_secret_values()
+    # Remember a backend only after it can actually supply the Strava credentials.
+    if choice and loaded and stored.get("secret_backend") != choice:
+        stored["secret_backend"] = choice
         _write_private_json(CONFIG_PATH, stored)
-    stored.update(_load_secret_values())
+    stored.update(loaded)
     return stored
 
 
@@ -227,8 +217,8 @@ def save_config(config: dict[str, Any]) -> None:
     existing = _read_private_json(CONFIG_PATH)
     public = {key: value for key, value in config.items() if key not in SECRET_KEYS}
     choice = explicit_backend()
-    if choice:
-        public["secret_backend"] = choice
+    if "secret_backend" in existing and "secret_backend" not in public:
+        public["secret_backend"] = existing["secret_backend"]
     for key in SECRET_KEYS:
         if key not in config and key in existing:
             public[key] = existing[key]
@@ -241,24 +231,31 @@ def save_config(config: dict[str, Any]) -> None:
         _store_secret_values(secrets)
         for key in secrets:
             public.pop(key, None)
+        if choice:
+            public["secret_backend"] = choice
     _write_private_json(CONFIG_PATH, public)
 
 
 def clear_secrets() -> None:
-    if sys.platform == "darwin":
-        for key in SECRET_KEYS:
-            _keychain_delete(key)
     path = _secrets_path()
     if path.is_symlink():
         raise PermissionError("Refusing to delete a symlinked secrets file")
-    path.unlink(missing_ok=True)
-    if not CONFIG_PATH.exists():
-        return
-    stored = _read_private_json(CONFIG_PATH)
-    if any(key in stored for key in SECRET_KEYS):
+    keychain_error: PermissionError | None = None
+    if sys.platform == "darwin":
         for key in SECRET_KEYS:
-            stored.pop(key, None)
-        _write_private_json(CONFIG_PATH, stored)
+            try:
+                _keychain_delete(key)
+            except PermissionError as error:
+                keychain_error = error
+    path.unlink(missing_ok=True)
+    if CONFIG_PATH.exists():
+        stored = _read_private_json(CONFIG_PATH)
+        if any(key in stored for key in SECRET_KEYS):
+            for key in SECRET_KEYS:
+                stored.pop(key, None)
+            _write_private_json(CONFIG_PATH, stored)
+    if keychain_error is not None:
+        raise keychain_error
 
 
 def restrict_private_tree(path: Path) -> None:

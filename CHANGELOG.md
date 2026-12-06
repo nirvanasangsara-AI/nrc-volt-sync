@@ -15,9 +15,12 @@ provider integrations remain beta.
 - Redact bearer tokens, token fields, JWTs, and email addresses from logs and saved error text,
   including token fields written as JSON or Python dictionary text. HTTP and Garmin client logs
   stay at warning level.
-- Remember an explicit `NRC_VOLT_SYNC_SECRET_BACKEND` choice in `config.json` and in the
-  LaunchAgent. An existing `secrets.json` stays in the file store until Keychain is selected
-  explicitly. `disconnect-strava` clears both stores, and a denied Keychain delete is reported.
+- Remember an explicit `NRC_VOLT_SYNC_SECRET_BACKEND` choice in `config.json` only after that
+  store holds the Strava credentials, and copy it into the LaunchAgent. An existing
+  `secrets.json` stays in the file store until Keychain is selected explicitly.
+  `disconnect-strava` removes the file store even when Keychain cleanup fails, and a denied
+  Keychain delete is reported. Automatic sync reports that failure instead of treating Strava
+  as unconfigured.
 - HealthKit setup and HealthKit-only sync read public settings without opening the Strava Keychain.
 - Refuse symlinked config, secret, token, and FIT paths. Write FIT files with owner-only
   permissions from the moment they are created.
