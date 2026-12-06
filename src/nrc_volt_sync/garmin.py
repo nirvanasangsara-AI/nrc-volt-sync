@@ -8,7 +8,7 @@ from typing import Any
 
 from garminconnect import Garmin
 
-from .config import GARMIN_TOKEN_DIR, load_config, save_config
+from .config import GARMIN_TOKEN_DIR, load_config, restrict_private_tree, save_config
 
 
 class GarminError(RuntimeError):
@@ -23,12 +23,23 @@ def configure_garmin(email: str | None = None) -> str:
     password = getpass.getpass("Garmin password (not stored): ")
     if not password:
         raise GarminError("Garmin password is required")
-    client = Garmin(
-        email,
-        password,
-        prompt_mfa=lambda: input("Garmin verification code: ").strip(),
-    )
-    client.login(str(GARMIN_TOKEN_DIR))
+    client: Garmin | None = None
+    try:
+        client = Garmin(
+            email,
+            password,
+            prompt_mfa=lambda: input("Garmin verification code: ").strip(),
+        )
+        client.login(str(GARMIN_TOKEN_DIR))
+    except GarminError:
+        raise
+    except Exception:
+        raise GarminError("Garmin authentication failed. The password was not saved.") from None
+    finally:
+        del password
+        if client is not None and hasattr(client, "password"):
+            client.password = None
+        restrict_private_tree(GARMIN_TOKEN_DIR)
     config["garmin_email"] = email
     save_config(config)
     return str(client.full_name or client.display_name or email)
@@ -38,8 +49,11 @@ def connect_garmin() -> Garmin:
     client = Garmin()
     try:
         client.login(str(GARMIN_TOKEN_DIR))
-    except Exception as error:
-        raise GarminError("Garmin authentication needs to be configured again") from error
+    except Exception:
+        raise GarminError("Garmin authentication needs to be configured again") from None
+    finally:
+        if GARMIN_TOKEN_DIR.exists() and not GARMIN_TOKEN_DIR.is_symlink():
+            restrict_private_tree(GARMIN_TOKEN_DIR)
     return client
 
 

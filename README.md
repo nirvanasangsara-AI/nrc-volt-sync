@@ -1,6 +1,6 @@
 # NRC Volt Sync
 
-**Free, local Apple Watch / Apple Health → Garmin Connect → Nike Run Club (NRC) run sync, with or without Strava.** Also discoverable for the common search phrase **Nike Running Club**; the official product name is Nike Run Club.
+**Current version: 0.4.0.** Free, local Apple Watch / Apple Health → Garmin Connect → Nike Run Club (NRC) run sync, with or without Strava. Also discoverable for the common search phrase **Nike Running Club**; the official product name is Nike Run Club.
 
 [한국어 문서](README.ko.md) · [Setup checklist](docs/SETUP.md) · [Direct Apple Health companion](docs/HEALTHKIT_COMPANION.md) · [Without Strava](docs/WITHOUT_STRAVA.md) · [Privacy](PRIVACY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
@@ -118,6 +118,17 @@ uv run nrc-volt-sync status
 uv run nrc-volt-sync uninstall-service
 ```
 
+## Security
+
+Version 0.4.0 keeps Strava credentials out of `config.json`:
+
+- The Strava client secret, access token, and refresh token are stored in the macOS Keychain under the service `io.github.nrcvoltsync`. The first command that loads configuration moves older plaintext values into that store. `nrc-volt-sync disconnect-strava` removes them. Deleting the Application Support folder does not delete Keychain items.
+- On a machine without Keychain, or when `NRC_VOLT_SYNC_SECRET_BACKEND=file` is set, the same fields are written to `secrets.json` with mode `0600`. Plaintext copies are removed only after the new store accepts them.
+- The Garmin password is not stored. Garmin session files remain in the Application Support `garmin` directory because that client reads a filesystem token store. The directory is mode `0700` and the files are mode `0600`.
+- Sync logs and saved error text are filtered for bearer tokens, token fields, JWTs, and email addresses. HTTP client and Garmin library logs stay at warning level.
+- The Strava callback listens only on `127.0.0.1:8765` and accepts only `/callback`, and it checks the OAuth `state` value.
+- Report vulnerabilities through GitHub's private advisory flow. See [SECURITY.md](SECURITY.md). Do not commit `.env` files, tokens, FIT, GPX, TCX, or Apple Health exports.
+
 ## Historical backfill safety
 
 Start with one activity and inspect it in both Garmin Connect and NRC. Then backfill one month or one year at a time to stay within provider rate limits. The state database makes reruns idempotent, and Garmin is queried again before every upload.
@@ -132,7 +143,7 @@ The repository contains no account credentials or workout history. Runtime data 
 ~/Library/Application Support/NRCVoltSync/
 ```
 
-That folder can contain Strava OAuth tokens, Garmin session tokens, activity identifiers, FIT files with routes and health data, logs, and the duplicate-prevention database. Files are created with owner-only permissions. Do not publish that folder, FIT files, screenshots, or unredacted logs. See [PRIVACY.md](PRIVACY.md).
+That folder can contain the Garmin email, Garmin session tokens, activity identifiers, FIT files with routes and health data, logs, and the duplicate-prevention database. Strava client secrets and OAuth tokens are stored in the macOS Keychain instead. Files are created with owner-only permissions. Do not publish that folder, FIT files, screenshots, or unredacted logs. See [PRIVACY.md](PRIVACY.md) and [Security](#security).
 
 Version 0.2 automatically removes legacy raw Garmin response payloads from the duplicate-prevention database while preserving upload status and identifiers.
 

@@ -47,7 +47,7 @@ Team 프로필은 7일 후 만료돼 매주 앱을 다시 설치해야 합니다
 4. **Authorization Callback Domain**에는 정확히 `localhost`를 입력합니다.
 5. 화면의 **Client ID**와 **Client Secret**을 준비합니다.
 
-로컬 OAuth 콜백은 `http://localhost:8765/callback`입니다. Secret은 현재 macOS 사용자의 비공개 Application Support 폴더에만 저장됩니다.
+로컬 OAuth 콜백은 `http://localhost:8765/callback`입니다. Client Secret과 OAuth 토큰은 Git 저장소가 아니라 macOS 키체인에 저장됩니다.
 
 ## 4. Garmin Connect
 

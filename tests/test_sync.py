@@ -1,3 +1,5 @@
+import pytest
+
 from nrc_volt_sync import sync
 from nrc_volt_sync.fit import FitValidation
 from nrc_volt_sync.state import State
@@ -122,3 +124,25 @@ def test_sync_many_reports_failures_instead_of_hiding_them(tmp_path, monkeypatch
     assert batch.failures[0].source_id == "102"
     assert batch.failures[0].error_type == "RuntimeError"
     assert "synthetic provider failure" in batch.failures[0].message
+
+
+def test_failed_upload_stores_redacted_error(tmp_path, monkeypatch) -> None:
+    activity = _apple_run()
+    fake_strava = FakeStrava([activity])
+    monkeypatch.setattr(sync, "FIT_DIR", tmp_path)
+    monkeypatch.setattr(sync, "write_validated_fit", lambda *_args: _validation())
+    monkeypatch.setattr(sync, "connect_garmin", lambda: object())
+    monkeypatch.setattr(sync, "find_matching_activity", lambda *_args, **_kwargs: None)
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("Authorization: Bearer synthetic-access-token-value")
+
+    monkeypatch.setattr(sync, "upload_and_confirm", explode)
+    with State(tmp_path / "state.sqlite3") as state:
+        with pytest.raises(RuntimeError):
+            sync.sync_activity(
+                fake_strava, state, activity, dry_run=False, only_apple_watch=True
+            )
+        stored = state.get("strava", "101")["error"]
+    assert "synthetic-access-token-value" not in stored
+    assert "Bearer <redacted>" in stored

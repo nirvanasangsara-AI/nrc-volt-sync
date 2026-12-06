@@ -1,6 +1,6 @@
 [project]
 name = "nrc-volt-sync"
-version = "0.3.0"
+version = "0.4.0"
 description = "Free Apple Health or Strava bridge to Garmin Connect and Nike Run Club"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -26,9 +26,10 @@ classifiers = [
     "Topic :: Utilities",
 ]
 dependencies = [
-    "garmin-fit-sdk>=21.188.0",
-    "garminconnect>=0.2.38",
-    "httpx>=0.28.1",
+    "garmin-fit-sdk>=21.223.0",
+    "garminconnect>=0.3.21",
+    "httpx>=0.29.0",
+    "keyring>=25.7.0",
 ]
 
 [project.scripts]
@@ -36,11 +37,18 @@ nrc-volt-sync = "nrc_volt_sync.cli:main"
 
 [dependency-groups]
 dev = [
-    "bandit>=1.9.2",
-    "coverage>=7.10.7",
-    "pip-audit>=2.9.0",
-    "pytest>=8.4.2",
-    "ruff>=0.12.12",
+    "bandit>=1.9.4",
+    "coverage>=7.18.0",
+    "pip-audit>=2.10.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.uv]
+constraint-dependencies = [
+    "certifi>=2026.11.20",
+    "msgpack>=1.2.3",
+    "urllib3>=2.8.0",
 ]
 
 [build-system]

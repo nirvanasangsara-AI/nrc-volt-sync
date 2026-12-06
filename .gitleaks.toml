@@ -1,0 +1,14 @@
+title = "NRC Volt Sync"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic fixtures, schema examples, and lockfile hashes"
+paths = [
+  '''(?:^|/)tests/''',
+  '''(?:^|/)ios/Tests/''',
+  '''(?:^|/)examples/''',
+  '''(?:^|/)schema/''',
+  '''uv\.lock''',
+]

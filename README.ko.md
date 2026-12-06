@@ -110,7 +110,7 @@ Git 저장소에는 계정 비밀값이나 개인 운동 기록을 넣지 않습
 ~/Library/Application Support/NRCVoltSync/
 ```
 
-이 폴더에는 Strava OAuth 토큰, Garmin 세션 토큰, 활동 식별자, GPS·건강 데이터가 포함된 FIT 파일, 로그, 중복 방지 DB가 들어갈 수 있습니다. 모두 소유자 전용 권한으로 생성되지만 이 폴더나 FIT, 화면 캡처, 가리지 않은 로그는 공개하지 마세요.
+이 폴더에는 Garmin 세션 토큰, 활동 식별자, GPS·건강 데이터가 포함된 FIT 파일, 로그, 중복 방지 DB가 들어갈 수 있습니다. Strava Client Secret과 OAuth 토큰은 macOS 키체인(`io.github.nrcvoltsync`)에 저장됩니다. 파일은 소유자 전용 권한으로 생성됩니다. 이 폴더, 키체인 항목, FIT, 화면 캡처, 가리지 않은 로그는 공개하지 마세요. `nrc-volt-sync disconnect-strava`는 Strava 자격 증명만 지웁니다.
 
 버전 0.2는 예전 DB에 저장됐던 Garmin 원본 응답을 자동 제거하되 업로드 상태와 식별자는 보존합니다.
 

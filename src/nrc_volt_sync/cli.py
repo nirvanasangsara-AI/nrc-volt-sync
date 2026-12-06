@@ -5,7 +5,6 @@ import fcntl
 import getpass
 import json
 import logging
-import logging.handlers
 import os
 import plistlib
 import subprocess  # nosec B404
@@ -23,13 +22,22 @@ from .config import (
     LOCK_PATH,
     LOG_DIR,
     STATE_PATH,
+    clear_secrets,
+    credential_files_are_private,
     ensure_app_dirs,
     load_config,
     redact_config,
     save_config,
+    secret_backend,
 )
 from .garmin import configure_garmin
 from .healthkit_sync import sync_healthkit_many
+from .redact import (
+    PrivateRotatingFileHandler,
+    RedactingFormatter,
+    quiet_provider_logs,
+    redact_text,
+)
 from .state import State
 from .strava import StravaClient, authorize
 from .sync import SyncBatchResult, SyncFailure, SyncResult, sync_many
@@ -42,19 +50,20 @@ LAUNCHCTL = "/bin/launchctl"
 
 def _logging(verbose: bool = False) -> None:
     ensure_app_dirs()
+    quiet_provider_logs()
     level = logging.DEBUG if verbose else logging.INFO
+    logging.getLogger("nrc_volt_sync").setLevel(level)
     root = logging.getLogger()
-    root.setLevel(level)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    handler = logging.handlers.RotatingFileHandler(
+    root.setLevel(logging.INFO)
+    handler = PrivateRotatingFileHandler(
         LOG_DIR / "sync.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8"
     )
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    handler.setFormatter(RedactingFormatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
     root.addHandler(handler)
     if sys.stderr.isatty():
         console = logging.StreamHandler()
         console.setLevel(level)
-        console.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+        console.setFormatter(RedactingFormatter("%(levelname)s: %(message)s"))
         root.addHandler(console)
 
 
@@ -233,7 +242,7 @@ def _sync(args: argparse.Namespace) -> int:
         identifier = failure.source_id or "unknown"
         print(
             f"FAILED {failure.source} activity {identifier}: "
-            f"{failure.error_type}: {failure.message}",
+            f"{failure.error_type}: {redact_text(failure.message)}",
             file=sys.stderr,
         )
     if batch.failures:
@@ -298,6 +307,8 @@ def _doctor(_args: argparse.Namespace) -> int:
         or strava_fields.issubset(config),
         "garmin_configured": (GARMIN_TOKEN_DIR / "garmin_tokens.json").exists(),
         "private_app_directory": (APP_DIR.stat().st_mode & 0o077) == 0,
+        "credential_files_private": credential_files_are_private(CONFIG_PATH, GARMIN_TOKEN_DIR),
+        "credential_storage": "keychain" if secret_backend() == "keychain" else "private-file",
         "automatic_service_loaded": service.returncode == 0,
         "nike_garmin_link": "verify manually in NRC Settings > Partners",
     }
@@ -307,6 +318,7 @@ def _doctor(_args: argparse.Namespace) -> int:
         "at_least_one_source_configured",
         "garmin_configured",
         "private_app_directory",
+        "credential_files_private",
     )
     return 0 if all(checks[key] is True for key in required) else 1
 
@@ -357,6 +369,12 @@ def _install_service(args: argparse.Namespace) -> int:
         [LAUNCHCTL, "kickstart", f"{domain}/{LABEL}"], check=True
     )
     print(f"Installed and started automatic sync every {args.interval_minutes} minute(s).")
+    return 0
+
+
+def _disconnect_strava(_args: argparse.Namespace) -> int:
+    clear_secrets()
+    print("Strava credentials removed. Garmin session files and sync history were kept.")
     return 0
 
 
@@ -428,6 +446,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     command = sub.add_parser("uninstall-service", help="Remove automatic sync")
     command.set_defaults(func=_uninstall_service)
+
+    command = sub.add_parser("disconnect-strava", help="Remove stored Strava credentials")
+    command.set_defaults(func=_disconnect_strava)
     return parser
 
 
@@ -437,6 +458,13 @@ def main(argv: list[str] | None = None) -> int:
     started = time.monotonic()
     try:
         return int(args.func(args))
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except Exception as error:
+        safe = redact_text(str(error))
+        logging.getLogger(__name__).error("command %s failed: %s", args.command, safe)
+        print(f"Error: {safe}", file=sys.stderr)
+        return 1
     finally:
         logging.getLogger(__name__).info(
             "command=%s elapsed=%.2fs", args.command, time.monotonic() - started

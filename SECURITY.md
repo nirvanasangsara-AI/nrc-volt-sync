@@ -12,9 +12,16 @@ This project is currently beta software. Security fixes target the latest releas
 
 ## Credential model
 
-- Strava uses OAuth with the minimal `activity:read_all` scope required to read private activities selected by the account owner.
-- Garmin authentication is handled by the community `garminconnect` client. The account password is not saved by NRC Volt Sync; session tokens are persisted locally.
+- Strava uses OAuth with the minimal `activity:read_all` scope required to read private activities selected by the account owner. The local callback is bound to `127.0.0.1` and accepts only `/callback`.
+- Strava client secrets, access tokens, and refresh tokens are stored in the macOS Keychain service `io.github.nrcvoltsync`. They are removed from `config.json` only after the Keychain write succeeds. A mode `0600` `secrets.json` file is used when Keychain is unavailable, including when `NRC_VOLT_SYNC_SECRET_BACKEND=file` is set.
+- `nrc-volt-sync disconnect-strava` deletes those Keychain or `secrets.json` entries. Deleting `~/Library/Application Support/NRCVoltSync/` does not remove Keychain items.
+- Garmin authentication is handled by the community `garminconnect` client. The account password is not saved. Session tokens remain in the Application Support `garmin` directory because that client requires a filesystem token store. The directory is mode `0700` and token files are mode `0600`.
+- Logs and stored sync errors are redacted for bearer tokens, token fields, JWTs, and email addresses. Provider HTTP libraries are kept at warning level so authorization headers are not written to the log.
 - Runtime secrets never belong in Git, environment screenshots, issue bodies, or CI variables for this project.
+
+## Repository checks
+
+CI pins GitHub Actions to commit SHAs, runs `pip-audit` and `bandit`, and scans history with gitleaks using `.gitleaks.toml`. Dependabot updates Python and Actions dependencies weekly.
 
 ## Threat boundaries
 

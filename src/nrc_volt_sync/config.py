@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,14 @@ STATE_PATH = APP_DIR / "state.sqlite3"
 LOCK_PATH = APP_DIR / "sync.lock"
 FIT_DIR = APP_DIR / "fit"
 LOG_DIR = APP_DIR / "logs"
+KEYCHAIN_SERVICE = "io.github.nrcvoltsync"
+SECRET_KEYS = frozenset(
+    {
+        "strava_client_secret",
+        "strava_access_token",
+        "strava_refresh_token",
+    }
+)
 
 
 def ensure_app_dirs() -> None:
@@ -21,30 +30,216 @@ def ensure_app_dirs() -> None:
         path.chmod(0o700)
 
 
-def load_config() -> dict[str, Any]:
-    ensure_app_dirs()
-    if not CONFIG_PATH.exists():
+def secret_backend() -> str:
+    choice = os.environ.get("NRC_VOLT_SYNC_SECRET_BACKEND", "").strip().lower()
+    if choice in {"file", "keychain"}:
+        return choice
+    if sys.platform == "darwin":
+        return "keychain"
+    return "file"
+
+
+def _secrets_path() -> Path:
+    return CONFIG_PATH.parent / "secrets.json"
+
+
+def _read_private_json(path: Path) -> dict[str, Any]:
+    if path.is_symlink():
+        raise PermissionError(f"Refusing to read a symlinked file: {path.name}")
+    if not path.exists():
         return {}
-    mode = CONFIG_PATH.stat().st_mode & 0o777
+    mode = path.stat().st_mode & 0o777
     if mode & 0o077:
         raise PermissionError(f"Configuration permissions are too broad: {oct(mode)}")
-    return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    loaded = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise ValueError(f"{path.name} must contain a JSON object")
+    return loaded
 
 
-def save_config(config: dict[str, Any]) -> None:
-    ensure_app_dirs()
-    fd, temporary_name = tempfile.mkstemp(prefix="config.", dir=APP_DIR)
+def _write_private_json(path: Path, payload: dict[str, Any]) -> None:
+    if path.is_symlink():
+        raise PermissionError(f"Refusing to write a symlinked file: {path.name}")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     temporary_path = Path(temporary_name)
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(config, handle, ensure_ascii=False, indent=2, sort_keys=True)
+            json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
             handle.write("\n")
-        temporary_path.replace(CONFIG_PATH)
-        CONFIG_PATH.chmod(0o600)
+        temporary_path.replace(path)
+        path.chmod(0o600)
     except Exception:
         temporary_path.unlink(missing_ok=True)
         raise
+
+
+def _keychain_backend() -> Any:
+    try:
+        from keyring.backends.macOS import Keyring
+    except Exception:
+        raise PermissionError("macOS Keychain is unavailable") from None
+    return Keyring()
+
+
+def _keychain_get(key: str) -> str | None:
+    try:
+        value = _keychain_backend().get_password(KEYCHAIN_SERVICE, key)
+    except Exception:
+        raise PermissionError("macOS Keychain could not be read") from None
+    return str(value) if value else None
+
+
+def _keychain_set(key: str, value: str) -> None:
+    try:
+        _keychain_backend().set_password(KEYCHAIN_SERVICE, key, value)
+    except Exception:
+        raise PermissionError("macOS Keychain could not store a credential") from None
+
+
+def _keychain_delete(key: str) -> None:
+    try:
+        _keychain_backend().delete_password(KEYCHAIN_SERVICE, key)
+    except Exception as error:
+        if type(error).__name__ == "PasswordDeleteError":
+            return
+        raise PermissionError("macOS Keychain could not delete a credential") from None
+
+
+def _file_secrets() -> dict[str, str]:
+    raw = _read_private_json(_secrets_path())
+    return {
+        key: str(raw[key])
+        for key in SECRET_KEYS
+        if key in raw and raw[key] not in (None, "")
+    }
+
+
+def _write_file_secrets(values: dict[str, str]) -> None:
+    _write_private_json(_secrets_path(), {key: values[key] for key in sorted(values)})
+
+
+def _store_secret_values(values: dict[str, str]) -> None:
+    if secret_backend() == "keychain":
+        for key, value in values.items():
+            _keychain_set(key, value)
+        return
+    current = _file_secrets() if _secrets_path().exists() else {}
+    current.update(values)
+    _write_file_secrets(current)
+
+
+def _load_secret_values() -> dict[str, str]:
+    if secret_backend() == "keychain":
+        loaded: dict[str, str] = {}
+        for key in SECRET_KEYS:
+            value = _keychain_get(key)
+            if value:
+                loaded[key] = value
+        return loaded
+    if _secrets_path().exists():
+        return _file_secrets()
+    return {}
+
+
+def _migrate_secret_file_to_keychain() -> None:
+    path = _secrets_path()
+    if not path.exists():
+        return
+    for key, value in _file_secrets().items():
+        _keychain_set(key, value)
+    if path.is_symlink():
+        raise PermissionError("Refusing to delete a symlinked secrets file")
+    path.unlink()
+
+
+def load_config() -> dict[str, Any]:
+    ensure_app_dirs()
+    stored = _read_private_json(CONFIG_PATH)
+    leaked = {
+        key: str(stored.pop(key)) for key in list(stored) if key in SECRET_KEYS
+    }
+    if secret_backend() == "keychain":
+        _migrate_secret_file_to_keychain()
+    if leaked:
+        # Keep the plaintext copy until the new store accepts the values.
+        _store_secret_values(leaked)
+        _write_private_json(CONFIG_PATH, stored)
+    stored.update(_load_secret_values())
+    return stored
+
+
+def save_config(config: dict[str, Any]) -> None:
+    ensure_app_dirs()
+    public = {key: value for key, value in config.items() if key not in SECRET_KEYS}
+    secrets = {
+        key: str(config[key])
+        for key in SECRET_KEYS
+        if key in config and config[key] not in (None, "")
+    }
+    if secrets:
+        _store_secret_values(secrets)
+    _write_private_json(CONFIG_PATH, public)
+
+
+def clear_secrets() -> None:
+    if secret_backend() == "keychain":
+        for key in SECRET_KEYS:
+            _keychain_delete(key)
+    path = _secrets_path()
+    if path.is_symlink():
+        raise PermissionError("Refusing to delete a symlinked secrets file")
+    path.unlink(missing_ok=True)
+    if not CONFIG_PATH.exists():
+        return
+    stored = _read_private_json(CONFIG_PATH)
+    if any(key in stored for key in SECRET_KEYS):
+        for key in SECRET_KEYS:
+            stored.pop(key, None)
+        _write_private_json(CONFIG_PATH, stored)
+
+
+def restrict_private_tree(path: Path) -> None:
+    if path.is_symlink():
+        raise PermissionError("Refusing to change permissions through a symlink")
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.chmod(0o700)
+    for child in path.rglob("*"):
+        if child.is_symlink():
+            raise PermissionError("Refusing to change permissions through a symlink")
+        child.chmod(0o700 if child.is_dir() else 0o600)
+
+
+def credential_files_are_private(
+    config_path: Path | None = None, token_dir: Path | None = None
+) -> bool:
+    config_path = CONFIG_PATH if config_path is None else config_path
+    token_dir = GARMIN_TOKEN_DIR if token_dir is None else token_dir
+    for path in (config_path, config_path.parent / "secrets.json"):
+        if path.is_symlink():
+            return False
+        if not path.exists():
+            continue
+        if path.stat().st_mode & 0o077:
+            return False
+    if config_path.exists() and not config_path.is_symlink():
+        try:
+            data = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeError):
+            return False
+        if isinstance(data, dict) and any(key in data for key in SECRET_KEYS):
+            return False
+    if not token_dir.exists():
+        return True
+    if token_dir.is_symlink() or not token_dir.is_dir():
+        return False
+    if token_dir.stat().st_mode & 0o077:
+        return False
+    for child in token_dir.rglob("*"):
+        if child.is_symlink() or child.stat().st_mode & 0o077:
+            return False
+    return True
 
 
 def redact_config(config: dict[str, Any]) -> dict[str, Any]:

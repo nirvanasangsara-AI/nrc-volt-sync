@@ -9,6 +9,7 @@ from .config import FIT_DIR
 from .fit import FitValidation, activity_fingerprint, write_validated_fit
 from .garmin import activity_id as garmin_activity_id
 from .garmin import connect_garmin, find_matching_activity, upload_and_confirm
+from .redact import redact_text, safe_error_text
 from .state import State
 from .strava import StravaClient
 
@@ -184,7 +185,7 @@ def sync_activity(
             distance_m=distance_m,
             device_name=device_name,
             status="failed",
-            error=f"{type(error).__name__}: {error}"[:1000],
+            error=safe_error_text(error, limit=1000),
             increment_attempts=True,
         )
         raise
@@ -220,14 +221,16 @@ def sync_many(
                     only_apple_watch=only_apple_watch,
                 )
             except Exception as error:
-                LOGGER.exception("Activity %s failed", activity.get("id"))
+                LOGGER.error(
+                    "Activity %s failed (%s)", activity.get("id"), type(error).__name__
+                )
                 raw_id = activity.get("id")
                 failures.append(
                     SyncFailure(
                         source="strava",
                         source_id=str(raw_id) if raw_id is not None else None,
                         error_type=type(error).__name__,
-                        message=str(error)[:500],
+                        message=redact_text(str(error))[:500],
                     )
                 )
                 continue

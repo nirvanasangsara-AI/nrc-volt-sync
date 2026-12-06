@@ -1,5 +1,6 @@
 import argparse
 import json
+import logging
 import plistlib
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -133,10 +134,14 @@ def test_inspect_prints_safe_metadata_only(monkeypatch, capsys) -> None:
 
 def test_doctor_redacts_and_checks_requirements(tmp_path, monkeypatch, capsys) -> None:
     token_dir = tmp_path / "garmin"
-    token_dir.mkdir()
-    (token_dir / "garmin_tokens.json").write_text("{}", encoding="utf-8")
+    token_dir.mkdir(mode=0o700)
+    token_dir.chmod(0o700)
+    token_file = token_dir / "garmin_tokens.json"
+    token_file.write_text("{}", encoding="utf-8")
+    token_file.chmod(0o600)
     app_dir = tmp_path / "app"
     app_dir.mkdir(mode=0o700)
+    app_dir.chmod(0o700)
     config = {
         "strava_client_id": "x",
         "strava_client_secret": "secret",
@@ -146,6 +151,7 @@ def test_doctor_redacts_and_checks_requirements(tmp_path, monkeypatch, capsys) -
     }
     monkeypatch.setattr(cli, "GARMIN_TOKEN_DIR", token_dir)
     monkeypatch.setattr(cli, "APP_DIR", app_dir)
+    monkeypatch.setattr(cli, "CONFIG_PATH", app_dir / "config.json")
     monkeypatch.setattr(cli, "load_config", lambda: config)
     monkeypatch.setattr(
         cli.subprocess,
@@ -191,6 +197,38 @@ def test_install_service_rejects_nonpositive_values() -> None:
         cli._install_service(
             argparse.Namespace(interval_minutes=0, lookback_days=14, limit=10)
         )
+
+
+def test_log_file_redacts_tokens_and_email(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(cli, "ensure_app_dirs", lambda: None)
+    root = logging.getLogger()
+    for handler in list(root.handlers):
+        handler.close()
+        root.removeHandler(handler)
+    cli._logging(verbose=True)
+    logging.getLogger("nrc_volt_sync").info(
+        "Authorization: Bearer synthetic-access-token-value runner@example.test"
+    )
+    for handler in list(root.handlers):
+        handler.flush()
+    text = (tmp_path / "sync.log").read_text(encoding="utf-8")
+    assert "synthetic-access-token-value" not in text
+    assert "runner@example.test" not in text
+    assert "Bearer <redacted>" in text
+    assert "<redacted-email>" in text
+    assert (tmp_path / "sync.log").stat().st_mode & 0o777 == 0o600
+    for handler in list(root.handlers):
+        handler.close()
+        root.removeHandler(handler)
+
+
+def test_disconnect_strava_removes_credentials(monkeypatch, capsys) -> None:
+    called: list[bool] = []
+    monkeypatch.setattr(cli, "clear_secrets", lambda: called.append(True))
+    assert cli._disconnect_strava(argparse.Namespace()) == 0
+    assert called == [True]
+    assert "kept" in capsys.readouterr().out
 
 
 def test_parser_routes_status_command() -> None:
