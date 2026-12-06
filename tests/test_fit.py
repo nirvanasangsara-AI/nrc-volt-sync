@@ -1,11 +1,15 @@
+import pytest
 from garmin_fit_sdk import Decoder, Stream
 from test_healthkit import synthetic_payload
 
 from nrc_volt_sync.fit import (
+    FitDataError,
     activity_fingerprint,
     encode_activity,
     encode_healthkit_workout,
     validate_activity,
+    write_validated_fit,
+    write_validated_healthkit_fit,
 )
 from nrc_volt_sync.healthkit import parse_workout
 
@@ -105,3 +109,29 @@ def test_encodes_sparse_healthkit_samples_at_real_timestamps() -> None:
     assert dynamics["vertical_oscillation"] == 80
     assert dynamics["stance_time"] == 250
     assert all("cadence" not in record for record in records)
+
+
+def test_fit_files_are_owner_only_and_refuse_symlinks(tmp_path) -> None:
+    activity = {
+        "id": 456,
+        "sport_type": "Run",
+        "start_date": "2024-02-20T08:00:00Z",
+        "distance": 5000.0,
+        "moving_time": 1800,
+        "elapsed_time": 1800,
+        "average_speed": 2.778,
+    }
+    streams = {"time": {"data": [0, 1800]}, "moving": {"data": [True, True]}}
+    destination = tmp_path / "synthetic.fit"
+    write_validated_fit(activity, streams, destination)
+    assert destination.stat().st_mode & 0o777 == 0o600
+    assert destination.stat().st_size > 0
+
+    health = tmp_path / "health.fit"
+    write_validated_healthkit_fit(parse_workout(synthetic_payload()), health)
+    assert health.stat().st_mode & 0o777 == 0o600
+
+    link = tmp_path / "linked.fit"
+    link.symlink_to(destination)
+    with pytest.raises(FitDataError, match="symlink"):
+        write_validated_fit(activity, streams, link)

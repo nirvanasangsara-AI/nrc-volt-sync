@@ -5,6 +5,32 @@ provider integrations remain beta.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-06
+
+- Store Strava client secrets and OAuth tokens in the macOS Keychain and move them out of
+  `config.json` on the next launch. When Keychain is unavailable, store them in an owner-only
+  `secrets.json`. `disconnect-strava` removes those credentials.
+- Keep Garmin session files on disk, because the Garmin client reads them there, and force that
+  directory to mode `0700` and the files to mode `0600`.
+- Redact bearer tokens, token fields, JWTs, and email addresses from logs and saved error text,
+  including token fields written as JSON or Python dictionary text. HTTP and Garmin client logs
+  stay at warning level.
+- Remember an explicit `NRC_VOLT_SYNC_SECRET_BACKEND` choice in `config.json` only after that
+  store holds the Strava credentials, and copy it into the LaunchAgent. An existing
+  `secrets.json` stays in the file store until Keychain is selected explicitly.
+  `disconnect-strava` removes the file store even when Keychain cleanup fails, and a denied
+  Keychain delete is reported. Automatic sync reports that failure instead of treating Strava
+  as unconfigured. A HealthKit-only request does not fail because Strava could not be read.
+  The file store is removed only after Keychain readback confirms the migrated credentials.
+  A token refresh cannot replace that file between the snapshot and the delete.
+  The file is removed only after the Keychain preference is saved.
+- HealthKit setup and HealthKit-only sync read public settings without opening the Strava Keychain.
+- Refuse symlinked config, secret, token, and FIT paths. Write FIT files with owner-only
+  permissions from the moment they are created.
+- Upgrade dependencies, including urllib3 2.8.0 and msgpack 1.2.3 or newer.
+- Pin GitHub Actions to commit SHAs, ignore more secret and health-export filenames, and run
+  gitleaks plus `pip-audit` in CI.
+
 ## 0.3.0 - 2026-08-10
 
 - Add an open-source iOS 17 HealthKit companion and user-selected Files outbox for direct,

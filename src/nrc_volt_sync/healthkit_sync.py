@@ -11,6 +11,7 @@ from .fit import FitValidation, write_validated_healthkit_fit
 from .garmin import activity_id as garmin_activity_id
 from .garmin import connect_garmin, find_matching_activity, upload_and_confirm
 from .healthkit import HealthKitDataError, HealthWorkout, load_workout, workout_fingerprint
+from .redact import redact_text, safe_error_text
 from .state import State
 from .sync import SyncBatchResult, SyncFailure, SyncResult
 
@@ -160,7 +161,7 @@ def sync_healthkit_workout(
             distance_m=workout.distance_m,
             device_name=workout.device_name,
             status="failed",
-            error=f"{type(error).__name__}: {error}"[:1000],
+            error=safe_error_text(error, limit=1000),
             increment_attempts=True,
         )
         raise
@@ -210,13 +211,13 @@ def sync_healthkit_many(
                     fit_export_dir=fit_export_dir,
                 )
             except Exception as error:
-                LOGGER.exception("HealthKit workout failed")
+                LOGGER.error("HealthKit workout failed (%s)", type(error).__name__)
                 failures.append(
                     SyncFailure(
                         source="healthkit",
                         source_id=current_id,
                         error_type=type(error).__name__,
-                        message=str(error)[:500],
+                        message=redact_text(str(error))[:500],
                     )
                 )
                 continue

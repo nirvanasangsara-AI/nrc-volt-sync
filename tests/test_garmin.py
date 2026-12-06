@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -49,31 +50,41 @@ def test_find_matching_activity_queries_bounded_dates() -> None:
     assert match["activityId"] == 202
 
 
-def test_connect_garmin_wraps_authentication_failure(monkeypatch) -> None:
+def test_connect_garmin_wraps_authentication_failure(monkeypatch, tmp_path) -> None:
     class FailingGarmin:
         def login(self, _path):
-            raise RuntimeError("synthetic credential failure")
+            raise RuntimeError("Bearer synthetic-access-token-value")
 
+    monkeypatch.setattr(garmin, "GARMIN_TOKEN_DIR", tmp_path / "garmin")
     monkeypatch.setattr(garmin, "Garmin", FailingGarmin)
-    with pytest.raises(garmin.GarminError, match="configured again"):
+    with pytest.raises(garmin.GarminError, match="configured again") as exc:
         garmin.connect_garmin()
+    assert "synthetic-access-token-value" not in str(exc.value)
+    assert exc.value.__cause__ is None
 
 
-def test_configure_garmin_stores_email_not_password(monkeypatch) -> None:
+def test_configure_garmin_stores_email_not_password(monkeypatch, tmp_path) -> None:
     saved = []
+    token_dir = tmp_path / "garmin"
 
     class FakeGarmin:
         full_name = "Synthetic Runner"
         display_name = None
 
         def __init__(self, email, password, prompt_mfa):
+            self.password = password
             assert email == "runner@example.test"
             assert password == "synthetic-password"
             assert prompt_mfa is not None
 
-        def login(self, _path):
+        def login(self, path):
+            token = token_dir / "oauth2_token.json"
+            token.parent.mkdir(parents=True, exist_ok=True)
+            token.write_text("{}", encoding="utf-8")
+            token.chmod(0o644)
             return None
 
+    monkeypatch.setattr(garmin, "GARMIN_TOKEN_DIR", token_dir)
     monkeypatch.setattr(garmin, "Garmin", FakeGarmin)
     monkeypatch.setattr(garmin, "load_config", lambda: {})
     monkeypatch.setattr(garmin, "save_config", lambda value: saved.append(dict(value)))
@@ -81,6 +92,10 @@ def test_configure_garmin_stores_email_not_password(monkeypatch) -> None:
 
     assert garmin.configure_garmin("runner@example.test") == "Synthetic Runner"
     assert saved == [{"garmin_email": "runner@example.test"}]
+    assert "synthetic-password" not in json.dumps(saved)
+    token = token_dir / "oauth2_token.json"
+    assert token.stat().st_mode & 0o777 == 0o600
+    assert token_dir.stat().st_mode & 0o777 == 0o700
 
 
 def test_upload_and_confirm_retries_without_persisting_payload(monkeypatch, tmp_path) -> None:

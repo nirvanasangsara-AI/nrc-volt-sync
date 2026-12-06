@@ -48,7 +48,7 @@ Every user should create a separate personal API app. Never share another person
 4. Set **Authorization Callback Domain** to exactly `localhost`.
 5. Keep the displayed **Client ID** and **Client Secret** ready.
 
-The local OAuth callback is `http://localhost:8765/callback`. The secret is stored only under the current macOS user's private Application Support directory.
+The local OAuth callback is `http://localhost:8765/callback`. The client secret and OAuth tokens are stored in the macOS Keychain, not in the Git repository.
 
 ## 4. Garmin Connect
 

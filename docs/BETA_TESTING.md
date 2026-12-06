@@ -1,6 +1,6 @@
 # Public beta testing
 
-Version 0.3 is a beta because iOS background delivery, Strava, Garmin Connect, and Nike Run Club can change behavior outside
+Version 0.4.0 is a beta because iOS background delivery, Strava, Garmin Connect, and Nike Run Club can change behavior outside
 this project's control. Automated tests use synthetic records and never require contributor
 credentials or health data.
 

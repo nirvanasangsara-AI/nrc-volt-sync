@@ -19,7 +19,7 @@
 flowchart TB
     subgraph LocalMac["User-owned Mac"]
         CLI["NRC Volt Sync"]
-        CFG["Private tokens and config"]
+        CFG["Keychain tokens and private config"]
         DB["SQLite duplicate state"]
         FIT["Temporary FIT activities"]
     end

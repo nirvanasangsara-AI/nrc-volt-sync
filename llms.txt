@@ -4,7 +4,7 @@
 
 Canonical repository: https://github.com/nirvanasangsara-AI/nrc-volt-sync
 License: MIT
-Current release line: 0.3 beta
+Current release line: 0.4.0 beta
 Languages: Python 3.12 and Swift 6 package / iOS 17 app
 Interface: iPhone HealthKit companion, command-line application, and optional macOS LaunchAgent
 

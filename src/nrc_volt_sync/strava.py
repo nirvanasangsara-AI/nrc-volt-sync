@@ -10,14 +10,16 @@ from typing import Any
 
 import httpx
 
+from . import __version__
 from .config import load_config, save_config
+from .redact import redact_text
 
 AUTH_URL = "https://www.strava.com/oauth/authorize"
 # Public OAuth endpoint, not a credential.
 TOKEN_URL = "https://www.strava.com/oauth/token"  # nosec B105
 API_ROOT = "https://www.strava.com/api/v3"
 REDIRECT_URI = "http://localhost:8765/callback"
-USER_AGENT = "NRCVoltSync/0.2 personal-use"
+USER_AGENT = f"NRCVoltSync/{__version__} personal-use"
 
 
 class StravaError(RuntimeError):
@@ -30,8 +32,10 @@ class _OAuthHandler(BaseHTTPRequestHandler):
     oauth_error: str | None = None
 
     def do_GET(self) -> None:  # noqa: N802
-        parsed = urllib.parse.urlparse(self.path)
-        query = urllib.parse.parse_qs(parsed.query)
+        query = _callback_query(self.path)
+        if query is None:
+            self.send_error(404)
+            return
         type(self).code = query.get("code", [None])[0]
         type(self).returned_state = query.get("state", [None])[0]
         type(self).oauth_error = query.get("error", [None])[0]
@@ -48,6 +52,30 @@ class _OAuthHandler(BaseHTTPRequestHandler):
 
     def log_message(self, _format: str, *_args: object) -> None:
         return
+
+
+def _callback_query(path: str) -> dict[str, list[str]] | None:
+    parsed = urllib.parse.urlparse(path)
+    if parsed.path != "/callback":
+        return None
+    return urllib.parse.parse_qs(parsed.query)
+
+
+def _read_token_payload(response: httpx.Response) -> dict[str, Any]:
+    if response.status_code == 429:
+        raise StravaError("Strava API rate limit reached; retry after the reset window")
+    if response.is_error:
+        raise StravaError(f"Strava token request failed with HTTP {response.status_code}")
+    try:
+        payload = response.json()
+    except ValueError:
+        raise StravaError("Strava token response was not JSON") from None
+    if not isinstance(payload, dict):
+        raise StravaError("Strava token response had an unexpected shape")
+    missing = {"access_token", "refresh_token", "expires_at"} - payload.keys()
+    if missing:
+        raise StravaError("Strava token response was missing required fields")
+    return payload
 
 
 def authorize(client_id: str, client_secret: str) -> dict[str, Any]:
@@ -69,7 +97,8 @@ def authorize(client_id: str, client_secret: str) -> dict[str, Any]:
     server.handle_request()
     server.server_close()
     if _OAuthHandler.oauth_error:
-        raise StravaError(f"Strava authorization failed: {_OAuthHandler.oauth_error}")
+        detail = redact_text(str(_OAuthHandler.oauth_error))[:200]
+        raise StravaError(f"Strava authorization failed: {detail}")
     if not _OAuthHandler.code or _OAuthHandler.returned_state != state:
         raise StravaError("Strava authorization did not return a valid code")
     with httpx.Client(timeout=30, headers={"User-Agent": USER_AGENT}) as client:
@@ -82,8 +111,7 @@ def authorize(client_id: str, client_secret: str) -> dict[str, Any]:
                 "grant_type": "authorization_code",
             },
         )
-    response.raise_for_status()
-    token = response.json()
+    token = _read_token_payload(response)
     return {
         "strava_client_id": str(client_id),
         "strava_client_secret": client_secret,
@@ -130,8 +158,7 @@ class StravaClient:
                 "refresh_token": self.config["strava_refresh_token"],
             },
         )
-        response.raise_for_status()
-        token = response.json()
+        token = _read_token_payload(response)
         self.config.update(
             {
                 "strava_access_token": token["access_token"],

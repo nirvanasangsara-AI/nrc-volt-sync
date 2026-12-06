@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import statistics
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -511,9 +513,7 @@ def write_validated_fit(
         expected_distance_m=float(detail.get("distance") or 0),
         expected_elapsed_s=float(detail.get("elapsed_time") or 0),
     )
-    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    destination.write_bytes(data)
-    destination.chmod(0o600)
+    _write_private_bytes(destination, data)
     return validation
 
 
@@ -526,7 +526,24 @@ def write_validated_healthkit_fit(
         expected_distance_m=workout.distance_m,
         expected_elapsed_s=workout.elapsed_s,
     )
-    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    destination.write_bytes(data)
-    destination.chmod(0o600)
+    _write_private_bytes(destination, data)
     return validation
+
+
+def _write_private_bytes(destination: Path, data: bytes) -> None:
+    if destination.is_symlink():
+        raise FitDataError("Refusing to write a symlinked FIT file")
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.", dir=destination.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        temporary.replace(destination)
+        destination.chmod(0o600)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise

@@ -1,3 +1,5 @@
+import urllib.parse
+
 import httpx
 import pytest
 
@@ -81,3 +83,91 @@ def test_expired_token_refreshes_without_exposing_values(monkeypatch) -> None:
 
     assert saved[0]["strava_access_token"] == "new-access"
     assert saved[0]["strava_refresh_token"] == "new-refresh"
+
+
+def test_token_error_hides_provider_body(monkeypatch) -> None:
+    monkeypatch.setattr(strava, "load_config", lambda: _config(strava_expires_at=0))
+    client = strava.StravaClient()
+    client.client.close()
+    client.client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _request: httpx.Response(
+                400,
+                json={"access_token": "synthetic-leak-token", "error": "invalid_grant"},
+            )
+        )
+    )
+    try:
+        with pytest.raises(strava.StravaError, match="HTTP 400") as exc:
+            client.activity(101)
+    finally:
+        client.close()
+    assert "synthetic-leak-token" not in str(exc.value)
+
+
+def test_callback_query_accepts_only_the_loopback_path() -> None:
+    parsed = strava._callback_query("/callback?code=synthetic-code&state=synthetic-state")
+    assert parsed is not None
+    assert parsed["code"] == ["synthetic-code"]
+    assert strava._callback_query("/other?code=synthetic-code") is None
+
+
+def test_authorize_keeps_client_secret_out_of_the_browser_url(monkeypatch) -> None:
+    posted: dict[str, object] = {}
+
+    class FakeResponse:
+        status_code = 200
+        is_error = False
+
+        def json(self) -> dict[str, object]:
+            return {
+                "access_token": "synthetic-access",
+                "refresh_token": "synthetic-refresh",
+                "expires_at": 4_102_444_800,
+                "athlete": {"id": 101},
+            }
+
+    class FakeClient:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def post(self, _url: str, data: dict[str, str]) -> FakeResponse:
+            posted["data"] = dict(data)
+            return FakeResponse()
+
+    class FakeServer:
+        def __init__(self, address: tuple[str, int], _handler: object) -> None:
+            assert address == ("127.0.0.1", 8765)
+
+        def handle_request(self) -> None:
+            return None
+
+        def server_close(self) -> None:
+            return None
+
+    opened: dict[str, str] = {}
+
+    def open_browser(url: str) -> None:
+        opened["url"] = url
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        strava._OAuthHandler.code = "synthetic-code"
+        strava._OAuthHandler.returned_state = query["state"][0]
+        strava._OAuthHandler.oauth_error = None
+
+    monkeypatch.setattr(strava.webbrowser, "open", open_browser)
+    monkeypatch.setattr(strava, "HTTPServer", FakeServer)
+    monkeypatch.setattr(strava.httpx, "Client", FakeClient)
+
+    result = strava.authorize("synthetic-client", "synthetic-secret")
+    assert "synthetic-secret" not in opened["url"]
+    assert "client_secret" not in opened["url"]
+    data = posted["data"]
+    assert isinstance(data, dict)
+    assert data["client_secret"] == "synthetic-secret"
+    assert result["strava_access_token"] == "synthetic-access"
