@@ -211,7 +211,7 @@ def _sync(args: argparse.Namespace) -> int:
         sources = [item for item in sources if item == "healthkit"]
     results: list[SyncResult] = []
     failures: list[SyncFailure] = []
-    if credential_error:
+    if credential_error and args.healthkit_id is None:
         failures.append(
             SyncFailure(
                 source="strava",

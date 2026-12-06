@@ -304,6 +304,40 @@ def test_public_save_keeps_unmigrated_secret_fields(tmp_path, monkeypatch) -> No
     assert stored["strava_access_token"] == "synthetic-access"
 
 
+def test_failed_keychain_readback_keeps_the_file_store(tmp_path, monkeypatch) -> None:
+    _use_temp_paths(monkeypatch, tmp_path)
+    config.ensure_app_dirs()
+    config.CONFIG_PATH.write_text(
+        json.dumps({"secret_backend": "file", "strava_client_id": "synthetic-client"}),
+        encoding="utf-8",
+    )
+    config.CONFIG_PATH.chmod(0o600)
+    config._write_file_secrets(
+        {
+            "strava_client_secret": "synthetic-secret",
+            "strava_access_token": "synthetic-access",
+            "strava_refresh_token": "synthetic-refresh",
+        }
+    )
+    def unreadable(_key: str) -> str:
+        raise PermissionError("macOS Keychain could not be read")
+
+    monkeypatch.setattr(config, "_keychain_set", lambda _key, _value: None)
+    monkeypatch.setattr(config, "_keychain_get", unreadable)
+    monkeypatch.setenv("NRC_VOLT_SYNC_SECRET_BACKEND", "keychain")
+
+    with pytest.raises(PermissionError, match="could not be read"):
+        config.load_config()
+    assert (tmp_path / "NRCVoltSync" / "secrets.json").exists()
+
+    monkeypatch.delenv("NRC_VOLT_SYNC_SECRET_BACKEND", raising=False)
+    loaded = config.load_config()
+    stored = json.loads(config.CONFIG_PATH.read_text(encoding="utf-8"))
+
+    assert loaded["strava_access_token"] == "synthetic-access"
+    assert stored["secret_backend"] == "file"
+
+
 def test_empty_file_backend_does_not_replace_keychain_preference(tmp_path, monkeypatch) -> None:
     _use_temp_paths(monkeypatch, tmp_path)
     config.ensure_app_dirs()

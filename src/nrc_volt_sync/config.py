@@ -175,15 +175,26 @@ def _load_secret_values() -> dict[str, str]:
     return {}
 
 
-def _migrate_secret_file_to_keychain() -> None:
+def _copy_secret_file_to_keychain() -> dict[str, str]:
     path = _secrets_path()
     if not path.exists():
-        return
-    for key, value in _file_secrets().items():
-        _keychain_set(key, value)
+        return {}
     if path.is_symlink():
         raise PermissionError("Refusing to delete a symlinked secrets file")
-    path.unlink()
+    original = _file_secrets()
+    for key, value in original.items():
+        _keychain_set(key, value)
+    for key, value in original.items():
+        if _keychain_get(key) != value:
+            raise PermissionError("macOS Keychain could not be read")
+    return original
+
+
+def _remove_secret_file() -> None:
+    path = _secrets_path()
+    if path.is_symlink():
+        raise PermissionError("Refusing to delete a symlinked secrets file")
+    path.unlink(missing_ok=True)
 
 
 def load_public_config() -> dict[str, Any]:
@@ -197,8 +208,9 @@ def load_config() -> dict[str, Any]:
     stored = _read_private_json(CONFIG_PATH)
     choice = explicit_backend()
     leaked = {key: str(stored.pop(key)) for key in list(stored) if key in SECRET_KEYS}
+    copied: dict[str, str] = {}
     if secret_backend() == "keychain":
-        _migrate_secret_file_to_keychain()
+        copied = _copy_secret_file_to_keychain()
     if leaked:
         # Keep the plaintext copy until the new store accepts the values.
         _store_secret_values(leaked)
@@ -208,6 +220,8 @@ def load_config() -> dict[str, Any]:
     if choice and loaded and stored.get("secret_backend") != choice:
         stored["secret_backend"] = choice
         _write_private_json(CONFIG_PATH, stored)
+    if copied and all(loaded.get(key) == value for key, value in copied.items()):
+        _remove_secret_file()
     stored.update(loaded)
     return stored
 

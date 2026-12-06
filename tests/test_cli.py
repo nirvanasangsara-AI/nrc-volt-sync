@@ -270,6 +270,32 @@ def test_auto_sync_reports_unreadable_strava_credentials(monkeypatch, capsys) ->
     assert "Strava credentials could not be read" in capsys.readouterr().err
 
 
+def test_healthkit_id_sync_ignores_unreadable_strava_credentials(monkeypatch, capsys) -> None:
+    def unavailable() -> dict[str, str]:
+        raise PermissionError("macOS Keychain could not be read")
+
+    monkeypatch.setattr(cli, "load_config", unavailable)
+    monkeypatch.setattr(
+        cli,
+        "load_public_config",
+        lambda: {
+            "healthkit_outbox": "/synthetic/outbox",
+            "strava_client_id": "synthetic-client",
+        },
+    )
+    monkeypatch.setattr(cli, "_single_instance", nullcontext)
+    monkeypatch.setattr(
+        cli,
+        "sync_healthkit_many",
+        lambda **_kwargs: SyncBatchResult(
+            [SyncResult("healthkit", "synthetic", "validated", "Run", 1000)], [], 1
+        ),
+    )
+
+    assert cli._sync(_sync_args(source="auto", healthkit_id="synthetic")) == 0
+    assert "could not be read" not in capsys.readouterr().err
+
+
 def test_disconnect_strava_removes_credentials(monkeypatch, capsys) -> None:
     called: list[bool] = []
     monkeypatch.setattr(cli, "clear_secrets", lambda: called.append(True))

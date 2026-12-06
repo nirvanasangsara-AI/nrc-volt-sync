@@ -20,7 +20,8 @@ provider integrations remain beta.
   `secrets.json` stays in the file store until Keychain is selected explicitly.
   `disconnect-strava` removes the file store even when Keychain cleanup fails, and a denied
   Keychain delete is reported. Automatic sync reports that failure instead of treating Strava
-  as unconfigured.
+  as unconfigured. A HealthKit-only request does not fail because Strava could not be read.
+  The file store is removed only after Keychain readback confirms the migrated credentials.
 - HealthKit setup and HealthKit-only sync read public settings without opening the Strava Keychain.
 - Refuse symlinked config, secret, token, and FIT paths. Write FIT files with owner-only
   permissions from the moment they are created.
