@@ -196,31 +196,40 @@ def _secrets_lock() -> Iterator[None]:
         os.close(descriptor)
 
 
-def _copy_secret_file_to_keychain() -> dict[str, str]:
-    """Copy the file store into Keychain and delete it only when it is unchanged.
+def _stage_file_into_keychain() -> dict[str, str]:
+    """Copy the file store into Keychain. Caller holds the secrets lock. Does not delete."""
+    for _attempt in range(5):
+        path = _secrets_path()
+        if not path.exists():
+            return {}
+        if path.is_symlink():
+            raise PermissionError("Refusing to delete a symlinked secrets file")
+        original = _file_secrets()
+        if not original:
+            return {}
+        for key, value in original.items():
+            _keychain_set(key, value)
+        for key, value in original.items():
+            if _keychain_get(key) != value:
+                raise PermissionError("macOS Keychain could not be read")
+        if _secrets_path().exists() and _file_secrets() == original:
+            return original
+    raise PermissionError("Strava credential file changed during Keychain migration")
 
-    The lock is the same one secret writes use, so a token refresh cannot replace
-    the file between the snapshot and the delete.
-    """
+
+def _commit_keychain_migration(stored: dict[str, Any], choice: str | None) -> dict[str, str]:
+    """Read Keychain back and record it before deleting the file store."""
     with _secrets_lock():
-        for _attempt in range(5):
-            path = _secrets_path()
-            if not path.exists():
-                return {}
-            if path.is_symlink():
-                raise PermissionError("Refusing to delete a symlinked secrets file")
-            original = _file_secrets()
-            if not original:
-                return {}
-            for key, value in original.items():
-                _keychain_set(key, value)
-            for key, value in original.items():
-                if _keychain_get(key) != value:
-                    raise PermissionError("macOS Keychain could not be read")
-            if _secrets_path().exists() and _file_secrets() == original:
-                _remove_secret_file()
-                return original
-        raise PermissionError("Strava credential file changed during Keychain migration")
+        staged = _stage_file_into_keychain()
+        loaded = _load_secret_values()
+        if staged and any(loaded.get(key) != value for key, value in staged.items()):
+            raise PermissionError("macOS Keychain could not be read")
+        if choice and loaded and stored.get("secret_backend") != choice:
+            stored["secret_backend"] = choice
+            _write_private_json(CONFIG_PATH, stored)
+        if staged and _secrets_path().exists() and _file_secrets() == staged:
+            _remove_secret_file()
+        return loaded
 
 
 def _remove_secret_file() -> None:
@@ -241,17 +250,17 @@ def load_config() -> dict[str, Any]:
     stored = _read_private_json(CONFIG_PATH)
     choice = explicit_backend()
     leaked = {key: str(stored.pop(key)) for key in list(stored) if key in SECRET_KEYS}
-    if secret_backend() == "keychain":
-        _copy_secret_file_to_keychain()
     if leaked:
         # Keep the plaintext copy until the new store accepts the values.
         _store_secret_values(leaked)
         _write_private_json(CONFIG_PATH, stored)
-    loaded = _load_secret_values()
-    # Remember a backend only after it can actually supply the Strava credentials.
-    if choice and loaded and stored.get("secret_backend") != choice:
-        stored["secret_backend"] = choice
-        _write_private_json(CONFIG_PATH, stored)
+    if secret_backend() == "keychain":
+        loaded = _commit_keychain_migration(stored, choice)
+    else:
+        loaded = _load_secret_values()
+        if choice and loaded and stored.get("secret_backend") != choice:
+            stored["secret_backend"] = choice
+            _write_private_json(CONFIG_PATH, stored)
     stored.update(loaded)
     return stored
 
