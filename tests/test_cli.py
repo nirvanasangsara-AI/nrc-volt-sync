@@ -93,7 +93,7 @@ def test_configure_healthkit_stores_only_selected_directories(
     outbox.mkdir()
     export.mkdir()
     saved = []
-    monkeypatch.setattr(cli, "load_config", lambda: {"existing": "synthetic"})
+    monkeypatch.setattr(cli, "load_public_config", lambda: {"existing": "synthetic"})
     monkeypatch.setattr(cli, "save_config", lambda value: saved.append(value))
 
     args = argparse.Namespace(
@@ -197,6 +197,8 @@ def test_install_and_uninstall_service(tmp_path, monkeypatch, capsys) -> None:
 def test_install_service_omits_unset_secret_backend(tmp_path, monkeypatch) -> None:
     plist_path = tmp_path / "service.plist"
     monkeypatch.delenv("NRC_VOLT_SYNC_SECRET_BACKEND", raising=False)
+    monkeypatch.setattr(cli, "CONFIG_PATH", tmp_path / "missing.json")
+    monkeypatch.setattr("nrc_volt_sync.config.CONFIG_PATH", tmp_path / "missing.json")
     monkeypatch.setattr(cli, "PLIST_PATH", plist_path)
     monkeypatch.setattr(cli, "LOG_DIR", tmp_path)
     monkeypatch.setattr(cli, "ensure_app_dirs", lambda: None)

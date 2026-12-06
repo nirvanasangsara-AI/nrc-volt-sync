@@ -30,10 +30,36 @@ def ensure_app_dirs() -> None:
         path.chmod(0o700)
 
 
-def secret_backend() -> str:
+def explicit_backend() -> str | None:
     choice = os.environ.get("NRC_VOLT_SYNC_SECRET_BACKEND", "").strip().lower()
     if choice in {"file", "keychain"}:
         return choice
+    return None
+
+
+def saved_backend() -> str | None:
+    if not CONFIG_PATH.exists() or CONFIG_PATH.is_symlink():
+        return None
+    try:
+        loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return None
+    if not isinstance(loaded, dict):
+        return None
+    value = str(loaded.get("secret_backend") or "").strip().lower()
+    return value if value in {"file", "keychain"} else None
+
+
+def secret_backend() -> str:
+    choice = explicit_backend()
+    if choice:
+        return choice
+    saved = saved_backend()
+    if saved:
+        return saved
+    secrets = _secrets_path()
+    if secrets.exists() and not secrets.is_symlink():
+        return "file"
     if sys.platform == "darwin":
         return "keychain"
     return "file"
@@ -99,12 +125,18 @@ def _keychain_set(key: str, value: str) -> None:
 
 
 def _keychain_delete(key: str) -> None:
+    backend = _keychain_backend()
     try:
-        _keychain_backend().delete_password(KEYCHAIN_SERVICE, key)
+        backend.delete_password(KEYCHAIN_SERVICE, key)
     except Exception as error:
-        if type(error).__name__ == "PasswordDeleteError":
-            return
-        raise PermissionError("macOS Keychain could not delete a credential") from None
+        if type(error).__name__ != "PasswordDeleteError":
+            raise PermissionError("macOS Keychain could not delete a credential") from None
+    try:
+        remaining = backend.get_password(KEYCHAIN_SERVICE, key)
+    except Exception:
+        raise PermissionError("macOS Keychain could not be read") from None
+    if remaining:
+        raise PermissionError("macOS Keychain could not delete a credential")
 
 
 def _file_secrets() -> dict[str, str]:
@@ -154,17 +186,37 @@ def _migrate_secret_file_to_keychain() -> None:
     path.unlink()
 
 
+def load_public_config() -> dict[str, Any]:
+    ensure_app_dirs()
+    existed = CONFIG_PATH.exists() and not CONFIG_PATH.is_symlink()
+    stored = _read_private_json(CONFIG_PATH)
+    choice = explicit_backend()
+    if existed and choice and stored.get("secret_backend") != choice:
+        stored["secret_backend"] = choice
+        _write_private_json(CONFIG_PATH, stored)
+    return {key: value for key, value in stored.items() if key not in SECRET_KEYS}
+
+
 def load_config() -> dict[str, Any]:
     ensure_app_dirs()
+    existed = CONFIG_PATH.exists() and not CONFIG_PATH.is_symlink()
+    secrets_existed = _secrets_path().exists() and not _secrets_path().is_symlink()
     stored = _read_private_json(CONFIG_PATH)
-    leaked = {
-        key: str(stored.pop(key)) for key in list(stored) if key in SECRET_KEYS
-    }
+    choice = explicit_backend()
+    backend_changed = bool(existed and choice and stored.get("secret_backend") != choice)
+    remember_backend = bool(choice and (backend_changed or secrets_existed))
+    leaked = {key: str(stored.pop(key)) for key in list(stored) if key in SECRET_KEYS}
+    if leaked:
+        remember_backend = True
+    if remember_backend and choice:
+        stored["secret_backend"] = choice
     if secret_backend() == "keychain":
         _migrate_secret_file_to_keychain()
     if leaked:
         # Keep the plaintext copy until the new store accepts the values.
         _store_secret_values(leaked)
+        _write_private_json(CONFIG_PATH, stored)
+    elif remember_backend:
         _write_private_json(CONFIG_PATH, stored)
     stored.update(_load_secret_values())
     return stored
@@ -172,7 +224,14 @@ def load_config() -> dict[str, Any]:
 
 def save_config(config: dict[str, Any]) -> None:
     ensure_app_dirs()
+    existing = _read_private_json(CONFIG_PATH)
     public = {key: value for key, value in config.items() if key not in SECRET_KEYS}
+    choice = explicit_backend()
+    if choice:
+        public["secret_backend"] = choice
+    for key in SECRET_KEYS:
+        if key not in config and key in existing:
+            public[key] = existing[key]
     secrets = {
         key: str(config[key])
         for key in SECRET_KEYS
@@ -180,11 +239,13 @@ def save_config(config: dict[str, Any]) -> None:
     }
     if secrets:
         _store_secret_values(secrets)
+        for key in secrets:
+            public.pop(key, None)
     _write_private_json(CONFIG_PATH, public)
 
 
 def clear_secrets() -> None:
-    if secret_backend() == "keychain":
+    if sys.platform == "darwin":
         for key in SECRET_KEYS:
             _keychain_delete(key)
     path = _secrets_path()

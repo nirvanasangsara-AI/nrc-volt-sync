@@ -25,9 +25,12 @@ from .config import (
     clear_secrets,
     credential_files_are_private,
     ensure_app_dirs,
+    explicit_backend,
     load_config,
+    load_public_config,
     redact_config,
     save_config,
+    saved_backend,
     secret_backend,
 )
 from .garmin import configure_garmin
@@ -120,7 +123,7 @@ def _configure_healthkit(args: argparse.Namespace) -> int:
     if not raw_outbox:
         raise SystemExit("Apple Health outbox folder is required.")
     outbox = _existing_directory(raw_outbox, "Apple Health outbox")
-    config = load_config()
+    config = load_public_config()
     config["healthkit_outbox"] = str(outbox)
     if args.fit_export_dir:
         config["fit_export_dir"] = str(
@@ -176,8 +179,13 @@ def _sync(args: argparse.Namespace) -> int:
         after = int((datetime.now(UTC) - timedelta(days=args.after_days)).timestamp())
     source = args.source
     config: dict[str, Any] = {}
-    if source in {"auto", "healthkit"}:
-        config = load_config()
+    if source == "healthkit":
+        config = load_public_config()
+    elif source == "auto":
+        try:
+            config = load_config()
+        except PermissionError:
+            config = load_public_config()
     strava_fields = {
         "strava_client_id",
         "strava_client_secret",
@@ -257,7 +265,10 @@ def _sync(args: argparse.Namespace) -> int:
 
 
 def _status(_args: argparse.Namespace) -> int:
-    config = load_config()
+    try:
+        config = load_config()
+    except PermissionError:
+        config = load_public_config()
     with State() as state:
         summary = state.summary()
     # Fixed absolute macOS system command with no shell interpolation.
@@ -280,7 +291,10 @@ def _status(_args: argparse.Namespace) -> int:
 
 
 def _doctor(_args: argparse.Namespace) -> int:
-    config = load_config()
+    try:
+        config = load_config()
+    except PermissionError:
+        config = load_public_config()
     strava_fields = {
         "strava_client_id",
         "strava_client_secret",
@@ -325,7 +339,7 @@ def _doctor(_args: argparse.Namespace) -> int:
 
 def _service_environment() -> dict[str, str]:
     environment = {"PYTHONUNBUFFERED": "1"}
-    backend = os.environ.get("NRC_VOLT_SYNC_SECRET_BACKEND", "").strip().lower()
+    backend = explicit_backend() or saved_backend()
     if backend in {"file", "keychain"}:
         environment["NRC_VOLT_SYNC_SECRET_BACKEND"] = backend
     return environment

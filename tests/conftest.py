@@ -1,5 +1,5 @@
 import os
 
-# Keep pytest off the macOS Keychain. Production on macOS uses Keychain unless this
-# variable selects the owner-only file store.
-os.environ.setdefault("NRC_VOLT_SYNC_SECRET_BACKEND", "file")
+# Force the file store for every test, even when the developer shell selected Keychain.
+# setdefault would leave that live backend in place and could read real credentials.
+os.environ["NRC_VOLT_SYNC_SECRET_BACKEND"] = "file"
