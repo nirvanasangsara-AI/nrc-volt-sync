@@ -338,6 +338,51 @@ def test_failed_keychain_readback_keeps_the_file_store(tmp_path, monkeypatch) ->
     assert stored["secret_backend"] == "file"
 
 
+def test_keychain_migration_keeps_a_token_refreshed_during_readback(
+    tmp_path, monkeypatch
+) -> None:
+    _use_temp_paths(monkeypatch, tmp_path)
+    config.ensure_app_dirs()
+    config.CONFIG_PATH.write_text(
+        json.dumps({"secret_backend": "file", "strava_client_id": "synthetic-client"}),
+        encoding="utf-8",
+    )
+    config.CONFIG_PATH.chmod(0o600)
+    original = {
+        "strava_client_secret": "synthetic-secret",
+        "strava_access_token": "synthetic-access-a",
+        "strava_refresh_token": "synthetic-refresh-a",
+    }
+    refreshed = {
+        "strava_client_secret": "synthetic-secret",
+        "strava_access_token": "synthetic-access-b",
+        "strava_refresh_token": "synthetic-refresh-b",
+    }
+    config._write_file_secrets(original)
+    memory: dict[str, str] = {}
+    refreshed_once = {"done": False}
+
+    def remember(key: str, value: str) -> None:
+        memory[key] = value
+
+    def read_back(key: str) -> str | None:
+        if key == "strava_refresh_token" and not refreshed_once["done"]:
+            refreshed_once["done"] = True
+            config._write_file_secrets(refreshed)
+        return memory.get(key)
+
+    monkeypatch.setattr(config, "_keychain_set", remember)
+    monkeypatch.setattr(config, "_keychain_get", read_back)
+    monkeypatch.setenv("NRC_VOLT_SYNC_SECRET_BACKEND", "keychain")
+
+    loaded = config.load_config()
+
+    assert loaded["strava_refresh_token"] == "synthetic-refresh-b"
+    assert memory["strava_refresh_token"] == "synthetic-refresh-b"
+    assert "synthetic-refresh-a" not in memory.values()
+    assert not (tmp_path / "NRCVoltSync" / "secrets.json").exists()
+
+
 def test_empty_file_backend_does_not_replace_keychain_preference(tmp_path, monkeypatch) -> None:
     _use_temp_paths(monkeypatch, tmp_path)
     config.ensure_app_dirs()

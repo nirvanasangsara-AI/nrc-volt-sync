@@ -22,6 +22,7 @@ provider integrations remain beta.
   Keychain delete is reported. Automatic sync reports that failure instead of treating Strava
   as unconfigured. A HealthKit-only request does not fail because Strava could not be read.
   The file store is removed only after Keychain readback confirms the migrated credentials.
+  A token refresh cannot replace that file between the snapshot and the delete.
 - HealthKit setup and HealthKit-only sync read public settings without opening the Strava Keychain.
 - Refuse symlinked config, secret, token, and FIT paths. Write FIT files with owner-only
   permissions from the moment they are created.

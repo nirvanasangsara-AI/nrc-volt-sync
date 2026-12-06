@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -175,19 +178,49 @@ def _load_secret_values() -> dict[str, str]:
     return {}
 
 
-def _copy_secret_file_to_keychain() -> dict[str, str]:
-    path = _secrets_path()
-    if not path.exists():
-        return {}
+@contextmanager
+def _secrets_lock() -> Iterator[None]:
+    ensure_app_dirs()
+    path = APP_DIR / "secrets.lock"
     if path.is_symlink():
-        raise PermissionError("Refusing to delete a symlinked secrets file")
-    original = _file_secrets()
-    for key, value in original.items():
-        _keychain_set(key, value)
-    for key, value in original.items():
-        if _keychain_get(key) != value:
-            raise PermissionError("macOS Keychain could not be read")
-    return original
+        raise PermissionError("Refusing to lock through a symlink")
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        os.fchmod(descriptor, 0o600)
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+    finally:
+        os.close(descriptor)
+
+
+def _copy_secret_file_to_keychain() -> dict[str, str]:
+    """Copy the file store into Keychain and delete it only when it is unchanged.
+
+    The lock is the same one secret writes use, so a token refresh cannot replace
+    the file between the snapshot and the delete.
+    """
+    with _secrets_lock():
+        for _attempt in range(5):
+            path = _secrets_path()
+            if not path.exists():
+                return {}
+            if path.is_symlink():
+                raise PermissionError("Refusing to delete a symlinked secrets file")
+            original = _file_secrets()
+            if not original:
+                return {}
+            for key, value in original.items():
+                _keychain_set(key, value)
+            for key, value in original.items():
+                if _keychain_get(key) != value:
+                    raise PermissionError("macOS Keychain could not be read")
+            if _secrets_path().exists() and _file_secrets() == original:
+                _remove_secret_file()
+                return original
+        raise PermissionError("Strava credential file changed during Keychain migration")
 
 
 def _remove_secret_file() -> None:
@@ -208,9 +241,8 @@ def load_config() -> dict[str, Any]:
     stored = _read_private_json(CONFIG_PATH)
     choice = explicit_backend()
     leaked = {key: str(stored.pop(key)) for key in list(stored) if key in SECRET_KEYS}
-    copied: dict[str, str] = {}
     if secret_backend() == "keychain":
-        copied = _copy_secret_file_to_keychain()
+        _copy_secret_file_to_keychain()
     if leaked:
         # Keep the plaintext copy until the new store accepts the values.
         _store_secret_values(leaked)
@@ -220,14 +252,17 @@ def load_config() -> dict[str, Any]:
     if choice and loaded and stored.get("secret_backend") != choice:
         stored["secret_backend"] = choice
         _write_private_json(CONFIG_PATH, stored)
-    if copied and all(loaded.get(key) == value for key, value in copied.items()):
-        _remove_secret_file()
     stored.update(loaded)
     return stored
 
 
 def save_config(config: dict[str, Any]) -> None:
     ensure_app_dirs()
+    with _secrets_lock():
+        _save_config_locked(config)
+
+
+def _save_config_locked(config: dict[str, Any]) -> None:
     existing = _read_private_json(CONFIG_PATH)
     public = {key: value for key, value in config.items() if key not in SECRET_KEYS}
     choice = explicit_backend()
@@ -251,6 +286,11 @@ def save_config(config: dict[str, Any]) -> None:
 
 
 def clear_secrets() -> None:
+    with _secrets_lock():
+        _clear_secrets_locked()
+
+
+def _clear_secrets_locked() -> None:
     path = _secrets_path()
     if path.is_symlink():
         raise PermissionError("Refusing to delete a symlinked secrets file")
